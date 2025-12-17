@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>口袋圍棋導師</title>
+    <style>
+        :root {
+            --bg-color: #f8f8f8;
+            --board-color: #e3c076;
+            --panel-bg: #fff;
+            --text-primary: #333;
+            --accent-color: #d9534f;
+            --safe-top: env(safe-area-inset-top);
+            --safe-bottom: env(safe-area-inset-bottom);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            height: 100dvh; /* 使用 dynamic viewport height 解決 iOS 網址列問題 */
+            display: flex;
+            flex-direction: column;
+            overflow: hidden; /* 鎖定整體滾動 */
+            padding-top: var(--safe-top);
+            padding-bottom: var(--safe-bottom);
+        }
+
+        /* --- 頂部：棋盤區 --- */
+        .board-container {
+            flex: 0 0 auto; /* 不伸縮，依內容高度 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+            background: #eee;
+        }
+
+        canvas {
+            background-color: var(--board-color);
+            border-radius: 4px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            /* 禁止觸控時的瀏覽器預設行為 (如長按選取、滾動) */
+            touch-action: none; 
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* --- 中間：控制列 --- */
+        .controls {
+            flex: 0 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            background: white;
+            border-bottom: 1px solid #ddd;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            z-index: 10;
+        }
+
+        .status {
+            font-size: 1rem;
+            font-weight: 600;
+            color: #333;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .stone-icon {
+            width: 16px; height: 16px;
+            border-radius: 50%;
+            border: 1px solid #999;
+            display: inline-block;
+        }
+
+        button {
+            padding: 8px 20px;
+            border: none;
+            border-radius: 20px;
+            background-color: #333;
+            color: white;
+            font-size: 0.9rem;
+            font-weight: bold;
+            active: scale(0.95); /* 按下時縮放效果 */
+            transition: transform 0.1s;
+        }
+        button.restart { background-color: var(--accent-color); }
+
+        /* --- 底部：教學面板 (自適應高度) --- */
+        .teaching-panel {
+            flex: 1; /* 佔滿剩餘空間 */
+            background-color: var(--panel-bg);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .panel-header {
+            padding: 8px;
+            text-align: center;
+            font-size: 0.8rem;
+            color: #999;
+            border-bottom: 1px solid #eee;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .log-container {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            background: #fafafa;
+            -webkit-overflow-scrolling: touch; /* 讓 iOS 滾動有慣性 */
+        }
+
+        /* 對話框樣式 */
+        .message {
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-size: 0.95rem;
+            line-height: 1.5;
+            max-width: 85%;
+            animation: slideIn 0.3s ease;
+            position: relative;
+        }
+
+        .msg-ai {
+            background-color: #fff;
+            color: #333;
+            align-self: flex-start;
+            border: 1px solid #e0e0e0;
+            border-bottom-left-radius: 2px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.03);
+        }
+        .msg-ai::before {
+            content: "AI";
+            position: absolute;
+            top: -8px; left: 0;
+            font-size: 0.6rem;
+            background: #2196F3;
+            color: white;
+            padding: 1px 4px;
+            border-radius: 4px;
+        }
+
+        .msg-player {
+            background-color: #333;
+            color: white;
+            align-self: flex-end;
+            border-bottom-right-radius: 2px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        .msg-sys {
+            background-color: rgba(0,0,0,0.05);
+            align-self: center;
+            font-size: 0.8rem;
+            color: #666;
+            padding: 4px 12px;
+            border-radius: 20px;
+            margin: 5px 0;
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        strong { color: #FFD700; font-weight: bold; } /* 深色背景下的強調色 */
+        .msg-ai strong { color: #d9534f; } /* 淺色背景下的強調色 */
+
+    </style>
+</head>
+<body>
+
+    <div class="board-container">
+        <canvas id="goBoard"></canvas>
+    </div>
+
+    <div class="controls">
+        <div class="status">
+            <span class="stone-icon" id="turn-icon" style="background:black;"></span>
+            <span id="turn-text">你的回合</span>
+        </div>
+        <button class="restart" onclick="initGame()">重來</button>
+    </div>
+
+    <div class="teaching-panel">
+        <div class="panel-header">AI 實時指導</div>
+        <div class="log-container" id="chat-log">
+            </div>
+    </div>
+
+<script>
+    // --- 遊戲與顯示設定 ---
+    const BOARD_SIZE = 9;
+    let canvasWidth = 0; // 動態計算
+    let cellSize = 0;
+    let padding = 0;
+
+    // 狀態
+    const EMPTY = 0;
+    const BLACK = 1;
+    const WHITE = 2;
+    let board = [];
+    let currentTurn = BLACK;
+    let lastMove = null;
+    let isGameOver = false;
+
+    // DOM
+    const canvas = document.getElementById('goBoard');
+    const ctx = canvas.getContext('2d');
+    const logContainer = document.getElementById('chat-log');
+    const turnText = document.getElementById('turn-text');
+    const turnIcon = document.getElementById('turn-icon');
+
+    // --- 響應式初始化 (核心) ---
+    function resizeCanvas() {
+        // 取得螢幕寬度，並保留一點邊距
+        const screenWidth = window.innerWidth;
+        // 限制最大寬度，避免在 iPad/電腦上太大
+        const displaySize = Math.min(screenWidth - 20, 500); 
+        
+        // 處理 Retina 高解析度螢幕
+        const dpr = window.devicePixelRatio || 1;
+        
+        // 設定 Canvas 實際像素大小 (更清晰)
+        canvas.width = displaySize * dpr;
+        canvas.height = displaySize * dpr;
+        
+        // 設定 Canvas CSS 顯示大小
+        canvas.style.width = displaySize + "px";
+        canvas.style.height = displaySize + "px";
+        
+        // 縮放繪圖 Context
+        ctx.scale(dpr, dpr);
+
+        // 更新全域變數
+        canvasWidth = displaySize;
+        padding = canvasWidth * 0.05; // 邊距設為 5%
+        cellSize = (canvasWidth - 2 * padding) / (BOARD_SIZE - 1);
+        
+        drawBoard();
+    }
+
+    // 監聽螢幕旋轉或調整大小
+    window.addEventListener('resize', resizeCanvas);
+
+    // --- 遊戲邏輯 ---
+    function initGame() {
+        resizeCanvas(); // 確保尺寸正確
+        board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(EMPTY));
+        currentTurn = BLACK;
+        lastMove = null;
+        isGameOver = false;
+        
+        updateStatus(BLACK);
+        
+        logContainer.innerHTML = `
+            <div class="message msg-sys">對局開始</div>
+            <div class="message msg-ai">你好！我是你的 AI 導師。手指點擊棋盤交叉點即可下棋。第一手建議下在 **天元** (中心) 或 **星位** (3,3)。</div>
+        `;
+        
+        drawBoard();
+    }
+
+    function updateStatus(turn) {
+        if (turn === BLACK) {
+            turnText.textContent = "黑棋 (你)";
+            turnIcon.style.background = "black";
+            turnIcon.style.border = "1px solid #999";
+        } else {
+            turnText.textContent = "白棋 (AI)";
+            turnIcon.style.background = "white";
+            turnIcon.style.border = "1px solid #333";
+        }
+    }
+
+    // --- 繪圖 ---
+    function drawBoard() {
+        // 清除
+        ctx.clearRect(0, 0, canvasWidth, canvasWidth);
+
+        // 畫線
+        ctx.beginPath();
+        ctx.strokeStyle = "#444";
+        ctx.lineWidth = 1;
+
+        for (let i = 0; i < BOARD_SIZE; i++) {
+            let pos = padding + i * cellSize;
+            // 橫
+            ctx.moveTo(padding, pos);
+            ctx.lineTo(canvasWidth - padding, pos);
+            // 直
+            ctx.moveTo(pos, padding);
+            ctx.lineTo(pos, canvasWidth - padding);
+        }
+        ctx.stroke();
+
+        // 畫星位
+        const stars = [[4, 4], [2, 2], [2, 6], [6, 2], [6, 6]];
+        ctx.fillStyle = "#000";
+        stars.forEach(p => {
+            ctx.beginPath();
+            let px = padding + p[0] * cellSize;
+            let py = padding + p[1] * cellSize;
+            ctx.arc(px, py, 3, 0, 2 * Math.PI); // 手機上點稍微小一點
+            ctx.fill();
+        });
+
+        // 畫棋子
+        for (let y = 0; y < BOARD_SIZE; y++) {
+            for (let x = 0; x < BOARD_SIZE; x++) {
+                if (board[y][x] !== EMPTY) {
+                    drawStone(x, y, board[y][x]);
+                }
+            }
+        }
+
+        // 標記最後一手
+        if (lastMove) {
+            let lx = padding + lastMove.x * cellSize;
+            let ly = padding + lastMove.y * cellSize;
+            ctx.beginPath();
+            ctx.arc(lx, ly, cellSize * 0.15, 0, 2 * Math.PI);
+            ctx.fillStyle = "#ff3b30";
+            ctx.fill();
+        }
+    }
+
+    function drawStone(x, y, color) {
+        const cx = padding + x * cellSize;
+        const cy = padding + y * cellSize;
+        const r = cellSize * 0.45; // 棋子大小
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+        
+        // 簡單漸層
+        const grad = ctx.createRadialGradient(cx - r/3, cy - r/3, r/5, cx, cy, r);
+        if (color === BLACK) {
+            grad.addColorStop(0, "#666");
+            grad.addColorStop(1, "#000");
+            ctx.fillStyle = grad;
+        } else {
+            grad.addColorStop(0, "#fff");
+            grad.addColorStop(1, "#d1d1d1");
+            ctx.fillStyle = grad;
+        }
+        
+        ctx.shadowColor = "rgba(0,0,0,0.4)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 2;
+        ctx.fill();
+        ctx.shadowColor = "transparent"; // 重置
+    }
+
+    // --- 邏輯函數 (與前版相同，精簡) ---
+    function getGroupLiberties(sx, sy, color, logicBoard=board) {
+        let group = new Set([`${sx},${sy}`]);
+        let liberties = new Set();
+        let queue = [[sx, sy]];
+
+        while (queue.length) {
+            let [cx, cy] = queue.shift();
+            [[0,1],[0,-1],[1,0],[-1,0]].forEach(([dx, dy]) => {
+                let nx = cx+dx, ny = cy+dy;
+                if (nx>=0 && nx<BOARD_SIZE && ny>=0 && ny<BOARD_SIZE) {
+                    if (logicBoard[ny][nx] === EMPTY) liberties.add(`${nx},${ny}`);
+                    else if (logicBoard[ny][nx] === color && !group.has(`${nx},${ny}`)) {
+                        group.add(`${nx},${ny}`);
+                        queue.push([nx, ny]);
+                    }
+                }
+            });
+        }
+        return { liberties: liberties.size, stones: Array.from(group).map(s=>s.split(',').map(Number)) };
+    }
+
+    function placeStone(x, y, color) {
+        if (board[y][x] !== EMPTY) return false;
+        board[y][x] = color;
+        let captured = [];
+        let opp = color === BLACK ? WHITE : BLACK;
+
+        [[0,1],[0,-1],[1,0],[-1,0]].forEach(([dx, dy]) => {
+            let nx = x+dx, ny = y+dy;
+            if (nx>=0 && nx<BOARD_SIZE && ny>=0 && ny<BOARD_SIZE && board[ny][nx] === opp) {
+                let info = getGroupLiberties(nx, ny, opp);
+                if (info.liberties === 0) captured.push(...info.stones);
+            }
+        });
+
+        if (captured.length > 0) captured.forEach(([cx, cy]) => board[cy][cx] = EMPTY);
+        else if (getGroupLiberties(x, y, color).liberties === 0) {
+            board[y][x] = EMPTY;
+            addLog("sys", "⚠️ 這是自殺手，不能下！");
+            return false;
+        }
+        return { success: true, captured: captured.length };
+    }
+
+    // --- 觸控事件處理 (針對手機優化) ---
+    function handleInput(e) {
+        if (isGameOver || currentTurn !== BLACK) return;
+        
+        // 防止觸控時捲動頁面
+        if(e.type === 'touchstart') e.preventDefault();
+
+        // 取得觸控或滑鼠座標
+        let clientX, clientY;
+        if(e.type === 'touchstart') {
+            clientX = e.touches[0].clientX;
+            clientY = e.touches[0].clientY;
+        } else {
+            clientX = e.clientX;
+            clientY = e.clientY;
+        }
+
+        const rect = canvas.getBoundingClientRect();
+        const xRaw = clientX - rect.left - padding;
+        const yRaw = clientY - rect.top - padding;
+
+        // 計算最近的格子 (四捨五入)
+        const x = Math.round(xRaw / cellSize);
+        const y = Math.round(yRaw / cellSize);
+
+        // 增加容錯範圍 (點擊半徑)
+        if (x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE) {
+             // 距離中心點多遠才算有效點擊？ (0.4 格內)
+            const exactX = x * cellSize;
+            const exactY = y * cellSize;
+            const dist = Math.sqrt((xRaw - exactX)**2 + (yRaw - exactY)**2);
+            
+            // 手機上允許稍微不準一點，0.5格內都算
+            if (dist < cellSize * 0.55) {
+                let res = placeStone(x, y, BLACK);
+                if (res) {
+                    lastMove = {x, y};
+                    drawBoard();
+                    let feedback = generateFeedback(x, y, res.captured);
+                    addLog("player", feedback);
+                    
+                    currentTurn = WHITE;
+                    updateStatus(WHITE);
+                    setTimeout(aiMove, 600);
+                }
+            }
+        }
+    }
+
+    canvas.addEventListener('mousedown', handleInput);
+    canvas.addEventListener('touchstart', handleInput, {passive: false}); // passive: false 允許 preventDefault
+
+    // --- AI 與回饋 ---
+    function aiMove() {
+        if(isGameOver) return;
+        let moves = [];
+        for(let y=0; y<9; y++) for(let x=0; x<9; x++) {
+            if(board[y][x]===EMPTY) {
+                board[y][x] = WHITE;
+                if(getGroupLiberties(x, y, WHITE).liberties > 0) {
+                    let score = Math.random() * 5;
+                    let reason = "穩健的一手。";
+                    // 簡單權重
+                    if((x===2||x===6)&&(y===2||y===6)) {score+=10; reason="佔據金角！";}
+                    if(x===4&&y===4) {score+=8; reason="佔領天元！";}
+                    // 貼
+                    if([[0,1],[0,-1],[1,0],[-1,0]].some(([dx,dy])=>{
+                        let nx=x+dx,ny=y+dy; 
+                        return nx>=0&&nx<9&&ny>=0&&ny<9 && board[ny][nx]===BLACK
+                    })) { score+=6; reason="貼身近戰！"; }
+                    
+                    moves.push({x,y,score,reason});
+                }
+                board[y][x] = EMPTY;
+            }
+        }
+
+        if(moves.length === 0) {
+            isGameOver=true; 
+            addLog("ai", "我無棋可下了，你贏了！");
+            return;
+        }
+        
+        moves.sort((a,b)=>b.score-a.score);
+        let best = moves[0];
+        let res = placeStone(best.x, best.y, WHITE);
+        
+        lastMove = {x:best.x, y:best.y};
+        let text = res.captured > 0 ? `反擊！吃掉你 ${res.captured} 子。` : best.reason;
+        
+        drawBoard();
+        addLog("ai", text);
+        currentTurn = BLACK;
+        updateStatus(BLACK);
+    }
+
+    function generateFeedback(x, y, cap) {
+        if(cap>0) return `好棋！提子 ${cap} 顆。`;
+        if((x===2||x===6)&&(y===2||y===6)) return "佔角 (星位)，好棋。";
+        if(x===0||x===8||y===0||y===8) return "下在一線？效率較低喔。";
+        if(x===4&&y===4) return "天元！很有勇氣。";
+        return "這一步很有想法。";
+    }
+
+    function addLog(who, msg) {
+        const div = document.createElement('div');
+        div.className = `message msg-${who}`;
+        div.innerHTML = msg.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+        logContainer.appendChild(div);
+        logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    // 啟動
+    initGame();
+</script>
+
+</body>
+</html>
